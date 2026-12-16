@@ -1,4 +1,5 @@
 from __future__ import annotations
+from html import escape
 import httpx
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -51,30 +52,30 @@ class MainWindow(QMainWindow):
 
     def _load_history(self):
         for item in self.store.history():
-            self.chat.append(f"<b>{item['role']}</b>: {item['content']}")
+            self.chat.append(f"<b>{escape(item['role'])}</b>: {escape(item['content'])}")
 
     def _send(self):
         prompt = self.prompt.text().strip()
         if not prompt: return
-        self.prompt.clear(); self.chat.append(f"<b>Вы</b>: {prompt}")
+        self.prompt.clear(); self.chat.append(f"<b>Вы</b>: {escape(prompt)}")
         self.store.add_message("user", prompt)
         messages = [{"role":"system","content":
             "Ты локальный помощник Windows. Не утверждай, что выполнил действие без инструмента. "
             "Не предлагай выполнять опасные команды без явного подтверждения пользователя."}]
         messages += self.store.history(limit=24)
         self.send.setEnabled(False)
-        self.worker = ChatWorker(self.settings.lmstudio_base_url, self.model_edit.text().strip() or self.settings.lmstudio_model, messages)
+        self.worker = ChatWorker(self.settings.lmstudio_base_url, self.settings.lmstudio_model, messages)
         self.worker.completed.connect(self._reply)
         self.worker.failed.connect(self._error)
         self.worker.finished.connect(lambda: self.send.setEnabled(True))
         self.worker.start()
 
     def _reply(self, answer: str):
-        self.chat.append(f"<b>Оператор</b>: {answer}")
+        self.chat.append(f"<b>Оператор</b>: {escape(answer)}")
         self.store.add_message("assistant", answer)
 
     def _error(self, error: str):
-        self.chat.append(f"<span style='color:#d55'>Ошибка LM Studio: {error}</span>")
+        self.chat.append(f"<span style='color:#d55'>Ошибка LM Studio: {escape(error)}</span>")
 
     def _system_tab(self):
         page = QWidget(); layout = QVBoxLayout(page)
@@ -87,7 +88,7 @@ class MainWindow(QMainWindow):
         return page
 
     def _refresh_system(self):
-        self.system_info.setPlainText("\n".join(f"{k}: {v}" for k,v in snapshot().items()))
+        self.system_info.setPlainText("\\n".join(f"{k}: {v}" for k,v in snapshot().items()))
 
     def _settings_tab(self):
         page = QWidget(); form = QFormLayout(page)
@@ -102,11 +103,16 @@ class MainWindow(QMainWindow):
         return page
 
     def _save_settings(self):
-        self.settings = Settings(
-            lmstudio_base_url=self.url_edit.text().strip(),
-            lmstudio_model=self.model_edit.text().strip() or "local-model",
-            request_timeout=self.settings.request_timeout,
-            database_path=self.settings.database_path
-        )
+        base_url = self.url_edit.text().strip()
+        model = self.model_edit.text().strip()
+        if not base_url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+            QMessageBox.warning(self, "Безопасность", "Для локальной модели укажите loopback URL LM Studio.")
+            return
+        if not model:
+            QMessageBox.warning(self, "Настройки", "Укажите точное имя модели из LM Studio.")
+            return
+        self.store.set_setting("lmstudio_base_url", base_url)
+        self.store.set_setting("lmstudio_model", model)
+        self.settings = Settings(base_url, model, self.settings.request_timeout, self.settings.database_path)
         self.store.audit("settings.update", "LM Studio endpoint/model changed", "saved")
-        QMessageBox.information(self, "Настройки", "Сохранено для текущего запуска. Для постоянного изменения задайте LO_LMSTUDIO_URL и LO_LMSTUDIO_MODEL.")
+        QMessageBox.information(self, "Настройки", "Настройки сохранены локально.")
