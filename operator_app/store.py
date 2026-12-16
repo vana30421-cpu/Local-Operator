@@ -45,6 +45,16 @@ class Store:
             rows = db.execute("SELECT role,content FROM messages ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [{"role": r, "content": c} for r, c in reversed(rows)]
 
+    def get_setting(self, key: str, default: str = "") -> str:
+        with self.connect() as db:
+            row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_setting(self, key: str, value: str):
+        with self.connect() as db:
+            db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (key, value))
+
     def audit(self, action: str, details: str, outcome: str):
         with self.connect() as db:
             db.execute("INSERT INTO audit(action,details,outcome,created_at) VALUES(?,?,?,?)",
